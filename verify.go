@@ -2,7 +2,6 @@ package batcha
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strconv"
 
@@ -19,19 +18,13 @@ func (app *App) Verify(ctx context.Context) error {
 	}
 	fmt.Println("OK: template rendered successfully")
 
-	converted := walkMap(rendered, toPascalCase)
-	jsonBytes, err := json.Marshal(converted)
+	input, err := inputFromRendered(rendered)
 	if err != nil {
-		return fmt.Errorf("marshal: %w", err)
-	}
-
-	var input batch.RegisterJobDefinitionInput
-	if err := json.Unmarshal(jsonBytes, &input); err != nil {
-		return fmt.Errorf("unmarshal into RegisterJobDefinitionInput: %w", err)
+		return err
 	}
 	fmt.Println("OK: valid RegisterJobDefinitionInput structure")
 
-	errs := validateInput(&input)
+	errs := validateInput(input)
 
 	if len(errs) > 0 {
 		for _, e := range errs {

@@ -3,7 +3,6 @@ package batcha
 import (
 	"context"
 	"fmt"
-	"sort"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -75,9 +74,9 @@ func (app *App) Logs(ctx context.Context, opt LogsOption) error {
 		StartFromHead: aws.Bool(true),
 	}
 	if opt.Since > 0 {
-		startTime := time.Now().Add(-opt.Since).UnixMilli()
-		input.StartTime = aws.Int64(startTime)
-		input.StartFromHead = aws.Bool(false)
+		// Keep reading from the head: with StartFromHead=false only the
+		// newest page inside the window would be returned.
+		input.StartTime = aws.Int64(time.Now().Add(-opt.Since).UnixMilli())
 	}
 
 	var prevToken string
@@ -103,7 +102,6 @@ func (app *App) Logs(ctx context.Context, opt LogsOption) error {
 			prevToken = nextToken
 			input.NextToken = out.NextForwardToken
 			input.StartTime = nil
-			input.StartFromHead = nil
 			continue
 		}
 
@@ -125,7 +123,6 @@ func (app *App) Logs(ctx context.Context, opt LogsOption) error {
 		prevToken = nextToken
 		input.NextToken = out.NextForwardToken
 		input.StartTime = nil
-		input.StartFromHead = nil
 	}
 	return nil
 }
@@ -136,85 +133,37 @@ func (app *App) findLatestJobID(ctx context.Context, client *batch.Client, jobQu
 		return "", fmt.Errorf("job queue is required to find latest job: set job_queue in config or use --job-queue flag")
 	}
 
-	rendered, err := app.render(ctx)
+	_, name, err := app.loadNamedInput(ctx)
 	if err != nil {
 		return "", err
 	}
-	converted := walkMap(rendered, toPascalCase)
-	name, _ := converted.(map[string]any)["JobDefinitionName"].(string)
-	if name == "" {
-		return "", fmt.Errorf("jobDefinitionName is required in job definition")
-	}
-
-	// Search across all statuses to find the most recent job
-	statuses := []batchTypes.JobStatus{
-		batchTypes.JobStatusRunning,
-		batchTypes.JobStatusSucceeded,
-		batchTypes.JobStatusFailed,
-		batchTypes.JobStatusStarting,
-		batchTypes.JobStatusRunnable,
-		batchTypes.JobStatusSubmitted,
-		batchTypes.JobStatusPending,
-	}
-
-	type jobEntry struct {
-		id        string
-		createdAt int64
-	}
-	var candidates []jobEntry
-	var lastErr error
-
-	for _, status := range statuses {
-		out, err := client.ListJobs(ctx, &batch.ListJobsInput{
-			JobQueue:  aws.String(jobQueue),
-			JobStatus: status,
-			MaxResults: aws.Int32(5),
-		})
-		if err != nil {
-			lastErr = err
-			continue
-		}
-		for _, j := range out.JobSummaryList {
-			if aws.ToString(j.JobName) == name || matchesJobDefinition(aws.ToString(j.JobDefinition), name) {
-				candidates = append(candidates, jobEntry{
-					id:        aws.ToString(j.JobId),
-					createdAt: aws.ToInt64(j.CreatedAt),
-				})
-			}
-		}
-	}
-
-	if len(candidates) == 0 {
-		if lastErr != nil {
-			return "", fmt.Errorf("failed to list jobs in queue %q: %w", jobQueue, lastErr)
-		}
-		return "", fmt.Errorf("no jobs found for %q in queue %q", name, jobQueue)
-	}
-
-	// Pick the most recently created job
-	sort.Slice(candidates, func(i, j int) bool {
-		return candidates[i].createdAt > candidates[j].createdAt
-	})
-	return candidates[0].id, nil
+	return latestJobID(ctx, client, jobQueue, name)
 }
 
-// matchesJobDefinition checks if a job definition ARN matches the given name.
-func matchesJobDefinition(arn, name string) bool {
-	// ARN format: arn:aws:batch:region:account:job-definition/name:revision
-	// Simple suffix match for the name portion
-	for i := len(arn) - 1; i >= 0; i-- {
-		if arn[i] == '/' {
-			rest := arn[i+1:]
-			// rest is "name:revision"
-			for j := 0; j < len(rest); j++ {
-				if rest[j] == ':' {
-					return rest[:j] == name
-				}
-			}
-			return rest == name
+// latestJobID returns the most recently created job in the queue that used
+// any revision of the named job definition, regardless of its status.
+func latestJobID(ctx context.Context, client batch.ListJobsAPIClient, jobQueue, name string) (string, error) {
+	// With a filter, ListJobs ignores jobStatus and returns jobs in every
+	// status, most recently created first.
+	out, err := client.ListJobs(ctx, &batch.ListJobsInput{
+		JobQueue: aws.String(jobQueue),
+		Filters: []batchTypes.KeyValuesPair{
+			{Name: aws.String("JOB_DEFINITION"), Values: []string{name}},
+		},
+	})
+	if err != nil {
+		return "", fmt.Errorf("failed to list jobs in queue %q: %w", jobQueue, err)
+	}
+	if len(out.JobSummaryList) == 0 {
+		return "", fmt.Errorf("no jobs found for %q in queue %q", name, jobQueue)
+	}
+	latest := out.JobSummaryList[0]
+	for _, j := range out.JobSummaryList[1:] {
+		if aws.ToInt64(j.CreatedAt) > aws.ToInt64(latest.CreatedAt) {
+			latest = j
 		}
 	}
-	return false
+	return aws.ToString(latest.JobId), nil
 }
 
 // extractLogInfo extracts CloudWatch log group and stream from a job.

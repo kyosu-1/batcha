@@ -2,31 +2,20 @@ package batcha
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strings"
-
-	"github.com/aws/aws-sdk-go-v2/aws"
-	"github.com/aws/aws-sdk-go-v2/service/batch"
 )
 
 // Diff compares the local rendered definition with the active one on AWS.
 // Returns an error wrapping DiffError if differences exist (exit code 1 for CI).
 func (app *App) Diff(ctx context.Context) error {
-	rendered, err := app.render(ctx)
+	input, name, err := app.loadNamedInput(ctx)
 	if err != nil {
 		return err
 	}
-	converted := walkMap(rendered, toPascalCase)
-	localBytes, err := json.MarshalIndent(converted, "", "  ")
+	localBytes, err := formatJSON(input, nil)
 	if err != nil {
 		return fmt.Errorf("failed to marshal local definition: %w", err)
-	}
-
-	// Extract job definition name from the rendered template
-	name, _ := converted.(map[string]any)["JobDefinitionName"].(string)
-	if name == "" {
-		return fmt.Errorf("jobDefinitionName is required in job definition")
 	}
 
 	client, err := app.newBatchClient(ctx)
@@ -34,28 +23,22 @@ func (app *App) Diff(ctx context.Context) error {
 		return fmt.Errorf("failed to load AWS config: %w", err)
 	}
 
-	out, err := client.DescribeJobDefinitions(ctx, &batch.DescribeJobDefinitionsInput{
-		JobDefinitionName: aws.String(name),
-		Status:            aws.String("ACTIVE"),
-	})
+	latest, _, err := fetchLatestActive(ctx, client, name)
 	if err != nil {
-		return fmt.Errorf("failed to describe job definitions: %w", err)
+		return err
 	}
-
-	if len(out.JobDefinitions) == 0 {
+	if latest == nil {
 		fmt.Printf("No active job definition found for %q. The local definition will be newly registered.\n", name)
 		fmt.Println(string(localBytes))
 		return &DiffError{}
 	}
 
-	// Pick the latest revision and strip AWS-managed fields
-	latest := pickLatestRevision(out.JobDefinitions)
-
-	remoteMap, err := normalizeRemoteDefinition(latest)
+	// Normalize the remote definition the same way as the local one
+	remote, err := inputFromRemote(*latest)
 	if err != nil {
 		return err
 	}
-	remoteBytes, err := json.MarshalIndent(remoteMap, "", "  ")
+	remoteBytes, err := formatJSON(remote, nil)
 	if err != nil {
 		return fmt.Errorf("failed to format remote definition: %w", err)
 	}

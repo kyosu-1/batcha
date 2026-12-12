@@ -192,7 +192,9 @@ batcha automatically converts camelCase keys in your JSON template to PascalCase
 
 This will be sent to the API as `{ "JobDefinitionName": "..." }`.
 
-Keys under `tags`, `parameters`, and `options` are preserved as-is.
+User-defined keys — `tags`, `parameters`, log `options`, EKS `labels` / `annotations`, resource `limits` / `requests`, and so on — are preserved as-is.
+
+When comparing with the remote definition (`diff`, `register`), unset values such as `null`, empty arrays, and empty objects are ignored, so you only need to write the fields you care about.
 
 ## GitHub Actions
 

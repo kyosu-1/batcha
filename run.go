@@ -28,15 +28,9 @@ func (app *App) Run(ctx context.Context, opt RunOption) error {
 		return fmt.Errorf("job queue is required: set job_queue in config or use --job-queue flag")
 	}
 
-	rendered, err := app.render(ctx)
+	_, name, err := app.loadNamedInput(ctx)
 	if err != nil {
 		return err
-	}
-	converted := walkMap(rendered, toPascalCase)
-
-	name, _ := converted.(map[string]any)["JobDefinitionName"].(string)
-	if name == "" {
-		return fmt.Errorf("jobDefinitionName is required in job definition")
 	}
 
 	client, err := app.newBatchClient(ctx)
@@ -45,17 +39,13 @@ func (app *App) Run(ctx context.Context, opt RunOption) error {
 	}
 
 	// Fetch the latest active revision ARN
-	out, err := client.DescribeJobDefinitions(ctx, &batch.DescribeJobDefinitionsInput{
-		JobDefinitionName: aws.String(name),
-		Status:            aws.String("ACTIVE"),
-	})
+	latest, _, err := fetchLatestActive(ctx, client, name)
 	if err != nil {
-		return fmt.Errorf("failed to describe job definitions: %w", err)
+		return err
 	}
-	if len(out.JobDefinitions) == 0 {
+	if latest == nil {
 		return fmt.Errorf("no active job definition found for %q", name)
 	}
-	latest := pickLatestRevision(out.JobDefinitions)
 
 	jobName := opt.JobName
 	if jobName == "" {
