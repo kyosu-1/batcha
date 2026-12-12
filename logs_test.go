@@ -1,46 +1,54 @@
 package batcha
 
 import (
+	"context"
+	"reflect"
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/batch"
 	batchTypes "github.com/aws/aws-sdk-go-v2/service/batch/types"
 )
 
-func TestMatchesJobDefinition(t *testing.T) {
-	tests := []struct {
-		arn  string
-		name string
-		want bool
-	}{
-		{
-			arn:  "arn:aws:batch:us-east-1:123456789012:job-definition/my-job:3",
-			name: "my-job",
-			want: true,
-		},
-		{
-			arn:  "arn:aws:batch:us-east-1:123456789012:job-definition/my-job:1",
-			name: "other-job",
-			want: false,
-		},
-		{
-			arn:  "arn:aws:batch:ap-northeast-1:123456789012:job-definition/test-job:10",
-			name: "test-job",
-			want: true,
-		},
-		{
-			arn:  "my-job",
-			name: "my-job",
-			want: false, // no slash, not an ARN
-		},
+type fakeListJobsClient struct {
+	input *batch.ListJobsInput
+	jobs  []batchTypes.JobSummary
+}
+
+func (f *fakeListJobsClient) ListJobs(_ context.Context, in *batch.ListJobsInput, _ ...func(*batch.Options)) (*batch.ListJobsOutput, error) {
+	f.input = in
+	return &batch.ListJobsOutput{JobSummaryList: f.jobs}, nil
+}
+
+func TestLatestJobID(t *testing.T) {
+	client := &fakeListJobsClient{jobs: []batchTypes.JobSummary{
+		{JobId: aws.String("old"), CreatedAt: aws.Int64(100)},
+		{JobId: aws.String("new"), CreatedAt: aws.Int64(300)},
+		{JobId: aws.String("mid"), CreatedAt: aws.Int64(200)},
+	}}
+
+	id, err := latestJobID(context.Background(), client, "queue", "my-job")
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, tt := range tests {
-		t.Run(tt.arn+"_"+tt.name, func(t *testing.T) {
-			got := matchesJobDefinition(tt.arn, tt.name)
-			if got != tt.want {
-				t.Errorf("matchesJobDefinition(%q, %q) = %v, want %v", tt.arn, tt.name, got, tt.want)
-			}
-		})
+	if id != "new" {
+		t.Errorf("id = %q, want %q", id, "new")
+	}
+
+	// One server-side filtered call instead of a capped listing per status.
+	in := client.input
+	if len(in.Filters) != 1 || aws.ToString(in.Filters[0].Name) != "JOB_DEFINITION" ||
+		!reflect.DeepEqual(in.Filters[0].Values, []string{"my-job"}) {
+		t.Errorf("unexpected filters: %+v", in.Filters)
+	}
+	if in.JobStatus != "" || in.MaxResults != nil {
+		t.Errorf("jobStatus/maxResults should be unset, got %q / %v", in.JobStatus, in.MaxResults)
+	}
+}
+
+func TestLatestJobID_NoJobs(t *testing.T) {
+	if _, err := latestJobID(context.Background(), &fakeListJobsClient{}, "queue", "my-job"); err == nil {
+		t.Fatal("expected an error when no job matches")
 	}
 }
 

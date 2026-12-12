@@ -5,20 +5,13 @@ import (
 	"fmt"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
-	"github.com/aws/aws-sdk-go-v2/service/batch"
 )
 
 // Status shows the current state of the job definition on AWS.
 func (app *App) Status(ctx context.Context) error {
-	rendered, err := app.render(ctx)
+	_, name, err := app.loadNamedInput(ctx)
 	if err != nil {
 		return err
-	}
-	converted := walkMap(rendered, toPascalCase)
-
-	name, _ := converted.(map[string]any)["JobDefinitionName"].(string)
-	if name == "" {
-		return fmt.Errorf("jobDefinitionName is required in job definition")
 	}
 
 	client, err := app.newBatchClient(ctx)
@@ -26,20 +19,14 @@ func (app *App) Status(ctx context.Context) error {
 		return fmt.Errorf("failed to load AWS config: %w", err)
 	}
 
-	out, err := client.DescribeJobDefinitions(ctx, &batch.DescribeJobDefinitionsInput{
-		JobDefinitionName: aws.String(name),
-		Status:            aws.String("ACTIVE"),
-	})
+	latest, active, err := fetchLatestActive(ctx, client, name)
 	if err != nil {
-		return fmt.Errorf("failed to describe job definitions: %w", err)
+		return err
 	}
-
-	if len(out.JobDefinitions) == 0 {
+	if latest == nil {
 		fmt.Printf("No active job definition found for %q.\n", name)
 		return nil
 	}
-
-	latest := pickLatestRevision(out.JobDefinitions)
 
 	fmt.Printf("Name:     %s\n", aws.ToString(latest.JobDefinitionName))
 	fmt.Printf("ARN:      %s\n", aws.ToString(latest.JobDefinitionArn))
@@ -54,6 +41,6 @@ func (app *App) Status(ctx context.Context) error {
 		}
 	}
 
-	fmt.Printf("Active revisions: %d\n", len(out.JobDefinitions))
+	fmt.Printf("Active revisions: %d\n", active)
 	return nil
 }

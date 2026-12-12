@@ -2,6 +2,7 @@ package batcha
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/signal"
@@ -260,7 +261,8 @@ func Run() int {
 	cmd.SilenceErrors = true
 
 	if err := cmd.ExecuteContext(ctx); err != nil {
-		if _, ok := err.(*DiffError); ok {
+		var diffErr *DiffError
+		if errors.As(err, &diffErr) {
 			return 1
 		}
 		fmt.Fprintf(os.Stderr, "Error: %s\n", err)

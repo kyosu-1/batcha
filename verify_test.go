@@ -94,7 +94,7 @@ func TestValidateInput_Fargate_InvalidVCPU(t *testing.T) {
 		Type:                 batchTypes.JobDefinitionTypeContainer,
 		PlatformCapabilities: []batchTypes.PlatformCapability{batchTypes.PlatformCapabilityFargate},
 		ContainerProperties: &batchTypes.ContainerProperties{
-			Image:           aws.String("nginx"),
+			Image:            aws.String("nginx"),
 			ExecutionRoleArn: aws.String("arn:aws:iam::123456789012:role/test"),
 			ResourceRequirements: []batchTypes.ResourceRequirement{
 				{Type: batchTypes.ResourceTypeVcpu, Value: aws.String("3")},
@@ -114,7 +114,7 @@ func TestValidateInput_Fargate_MemoryOutOfRange(t *testing.T) {
 		Type:                 batchTypes.JobDefinitionTypeContainer,
 		PlatformCapabilities: []batchTypes.PlatformCapability{batchTypes.PlatformCapabilityFargate},
 		ContainerProperties: &batchTypes.ContainerProperties{
-			Image:           aws.String("nginx"),
+			Image:            aws.String("nginx"),
 			ExecutionRoleArn: aws.String("arn:aws:iam::123456789012:role/test"),
 			ResourceRequirements: []batchTypes.ResourceRequirement{
 				{Type: batchTypes.ResourceTypeVcpu, Value: aws.String("0.25")},
@@ -134,7 +134,7 @@ func TestValidateInput_Fargate_MemoryBadStep(t *testing.T) {
 		Type:                 batchTypes.JobDefinitionTypeContainer,
 		PlatformCapabilities: []batchTypes.PlatformCapability{batchTypes.PlatformCapabilityFargate},
 		ContainerProperties: &batchTypes.ContainerProperties{
-			Image:           aws.String("nginx"),
+			Image:            aws.String("nginx"),
 			ExecutionRoleArn: aws.String("arn:aws:iam::123456789012:role/test"),
 			ResourceRequirements: []batchTypes.ResourceRequirement{
 				{Type: batchTypes.ResourceTypeVcpu, Value: aws.String("8")},
@@ -154,7 +154,7 @@ func TestValidateInput_Fargate_ValidCombo(t *testing.T) {
 		Type:                 batchTypes.JobDefinitionTypeContainer,
 		PlatformCapabilities: []batchTypes.PlatformCapability{batchTypes.PlatformCapabilityFargate},
 		ContainerProperties: &batchTypes.ContainerProperties{
-			Image:           aws.String("nginx"),
+			Image:            aws.String("nginx"),
 			ExecutionRoleArn: aws.String("arn:aws:iam::123456789012:role/test"),
 			ResourceRequirements: []batchTypes.ResourceRequirement{
 				{Type: batchTypes.ResourceTypeVcpu, Value: aws.String("1")},

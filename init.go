@@ -2,12 +2,10 @@ package batcha
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 
-	"github.com/aws/aws-sdk-go-v2/aws"
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/batch"
 	"gopkg.in/yaml.v2"
@@ -36,38 +34,21 @@ func Init(ctx context.Context, opt InitOption) error {
 	}
 	client := batch.NewFromConfig(awsCfg)
 
-	out, err := client.DescribeJobDefinitions(ctx, &batch.DescribeJobDefinitionsInput{
-		JobDefinitionName: aws.String(opt.JobDefinitionName),
-		Status:            aws.String("ACTIVE"),
-	})
+	latest, _, err := fetchLatestActive(ctx, client, opt.JobDefinitionName)
 	if err != nil {
-		return fmt.Errorf("failed to describe job definitions: %w", err)
+		return err
 	}
-	if len(out.JobDefinitions) == 0 {
+	if latest == nil {
 		return fmt.Errorf("no active job definition found for %q", opt.JobDefinitionName)
 	}
 
-	latest := pickLatestRevision(out.JobDefinitions)
-
-	// Marshal to JSON then back to map[string]any to get a clean structure
-	jsonBytes, err := json.Marshal(latest)
+	// Drop AWS-managed fields and unset values, and use camelCase keys
+	// (user-defined map keys such as tags and labels are kept as-is).
+	input, err := inputFromRemote(*latest)
 	if err != nil {
-		return fmt.Errorf("failed to marshal job definition: %w", err)
+		return err
 	}
-	var raw map[string]any
-	if err := json.Unmarshal(jsonBytes, &raw); err != nil {
-		return fmt.Errorf("failed to unmarshal job definition: %w", err)
-	}
-
-	// Remove AWS-managed fields that shouldn't be in a template
-	for _, key := range initExcludeKeys {
-		delete(raw, key)
-	}
-
-	// Convert PascalCase to camelCase
-	converted := walkMap(raw, toCamelCase)
-
-	formatted, err := json.MarshalIndent(converted, "", "  ")
+	formatted, err := formatJSON(input, toCamelCase)
 	if err != nil {
 		return fmt.Errorf("failed to format job definition: %w", err)
 	}
@@ -95,13 +76,4 @@ func Init(ctx context.Context, opt InitOption) error {
 	fmt.Printf("Created %s\n", cfgPath)
 
 	return nil
-}
-
-// initExcludeKeys are fields returned by DescribeJobDefinitions that are
-// AWS-managed and should not be included in a user-managed template.
-var initExcludeKeys = []string{
-	"JobDefinitionArn",
-	"Revision",
-	"Status",
-	"ContainerOrchestrationType",
 }
